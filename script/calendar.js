@@ -23,7 +23,6 @@ const HOUR_HEIGHT = 60;
 let currentMonday = getMonday(new Date());
 let appointments = [];
 let selectedAppointmentId = null;
-let copiedAppointment = null;
 const checklistSaveQueues = new Map();
 let appointmentDescriptionChecks = [];
 let renderedDescription = "";
@@ -267,41 +266,7 @@ function renderCalendar(weekStart) {
             date.setHours(START_HOUR, 0, 0, 0);
             date.setMinutes(date.getMinutes() + minutesFromTop);
 
-            if (copiedAppointment) {
-
-                document.getElementById("appointmentTitle").value =
-                    copiedAppointment.title;
-
-                document.getElementById("appointmentDescription").value =
-                    copiedAppointment.description;
-                renderDescriptionChecklist(
-                    copiedAppointment.description,
-                    copiedAppointment.descriptionChecks
-                );
-
-                document.getElementById("appointmentTags").value =
-                    copiedAppointment.tags.join(", ");
-
-                document.getElementById("appointmentColor").value =
-                    copiedAppointment.color;
-
-                document.getElementById("appointmentStart").value =
-                    toLocalInput(date);
-
-                document.getElementById("appointmentEnd").value =
-                    toLocalInput(
-                        new Date(date.getTime() + copiedAppointment.duration)
-                    );
-
-                selectedAppointmentId = null;
-
-                copiedAppointment = null;
-
-                modal.show();
-
-            } else {
-                openNewAppointment(date);
-            }
+            openNewAppointment(date);
         };
 
         col.addEventListener("mousemove", (e) => {
@@ -636,9 +601,19 @@ function renderTagSuggestions() {
 const modal = new bootstrap.Modal(
     document.getElementById("appointmentModal")
 );
+const copyAppointmentButton = document.getElementById("copyAppointment");
+const copyAppointmentControls = document.getElementById("copyAppointmentControls");
+const copyAppointmentStart = document.getElementById("copyAppointmentStart");
 
 const appointmentColorInput = document.getElementById("appointmentColor");
 const appointmentColorSwatches = document.querySelectorAll(".appointment-color-swatch");
+
+function resetCopyAppointmentForm() {
+    copyAppointmentControls.hidden = true;
+    copyAppointmentStart.value = "";
+    copyAppointmentStart.required = true;
+    copyAppointmentButton.textContent = "Copy to date";
+}
 
 function setAppointmentColor(color) {
     appointmentColorInput.value = color;
@@ -662,6 +637,7 @@ appointmentColorInput.addEventListener("input", () => {
 function openNewAppointment(date) {
 
     selectedAppointmentId = null;
+    resetCopyAppointmentForm();
 
     document.getElementById("appointmentTitle").value = "";
     document.getElementById("appointmentDescription").value = "";
@@ -682,6 +658,7 @@ function openNewAppointment(date) {
 function openEditAppointment(appt) {
 
     selectedAppointmentId = appt.id;
+    resetCopyAppointmentForm();
 
     document.getElementById("appointmentTitle").value = appt.title;
     document.getElementById("appointmentDescription").value = appt.description || "";
@@ -773,24 +750,44 @@ document.getElementById("deleteAppointment").onclick = async () => {
     loadWeek();
 };
 
-document.getElementById("copyAppointment").onclick = () => {
+copyAppointmentButton.onclick = async () => {
 
     if (!selectedAppointmentId) return;
 
     const appt = appointments.find(a => a.id === selectedAppointmentId);
+    if (!appt) return;
 
-    copiedAppointment = {
+    if (copyAppointmentControls.hidden) {
+        copyAppointmentStart.value = toLocalInput(appt.start.toDate());
+        copyAppointmentControls.hidden = false;
+        copyAppointmentButton.textContent = "Copy appointment";
+        copyAppointmentStart.focus();
+        return;
+    }
+
+    if (!copyAppointmentStart.reportValidity()) return;
+
+    const user = auth.currentUser;
+    if (!user) return;
+
+    const start = new Date(copyAppointmentStart.value);
+    const duration = appt.end.toDate().getTime() - appt.start.toDate().getTime();
+
+    await addDoc(collection(db, "calendar"), {
+        uid: user.uid,
         title: appt.title,
-        description: appt.description,
-        descriptionChecks: [...appt.descriptionChecks],
+        description: appt.description || "",
+        descriptionChecks: [...(appt.descriptionChecks || [])],
+        color: appt.color || "#7a0035",
         tags: [...(appt.tags || [])],
-        color: appt.color,
-        duration:
-            appt.end.toDate().getTime() -
-            appt.start.toDate().getTime()
-    };
+        start: Timestamp.fromDate(start),
+        end: Timestamp.fromDate(new Date(start.getTime() + duration))
+    });
 
+    currentMonday = getMonday(start);
+    resetCopyAppointmentForm();
     modal.hide();
+    await loadWeek();
 };
 
 function getMonday(date) {
